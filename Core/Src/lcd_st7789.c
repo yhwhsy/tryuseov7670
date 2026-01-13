@@ -1,158 +1,118 @@
 #include "lcd_st7789.h"
+#include "spi.h" // 引入 CubeMX 生成的 spi.h
 
-// === 微小延时函数 ===
-// 解决 GCC 优化下 GPIO 翻转过快的问题
-// 如果屏幕花屏，尝试增加这里的循环次数 (如改到 10 或 20)
-static void LCD_Delay_us(volatile uint32_t num) {
-    for(volatile uint32_t i=0; i<num*5; i++) __NOP();
-}
+// ================== 引脚操作宏 (对应新接线) ==================
+// SCL/SDA 由硬件 SPI 托管，不需要宏控制
+#define LCD_RES_Clr() HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, GPIO_PIN_RESET)
+#define LCD_RES_Set() HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, GPIO_PIN_SET)
 
-// === 模拟 SPI 写字节 (Mode 0: SCL空闲低，上升沿采样) ===
-static void LCD_Writ_Bus(uint8_t dat)
+#define LCD_DC_Clr()  HAL_GPIO_WritePin(GPIOB, GPIO_PIN_1, GPIO_PIN_RESET)
+#define LCD_DC_Set()  HAL_GPIO_WritePin(GPIOB, GPIO_PIN_1, GPIO_PIN_SET)
+
+// CS 移到了 PB6
+#define LCD_CS_Clr()  HAL_GPIO_WritePin(GPIOB, GPIO_PIN_6, GPIO_PIN_RESET)
+#define LCD_CS_Set()  HAL_GPIO_WritePin(GPIOB, GPIO_PIN_6, GPIO_PIN_SET)
+
+// BL 移到了 PB7
+#define LCD_BLK_Clr() HAL_GPIO_WritePin(GPIOB, GPIO_PIN_7, GPIO_PIN_RESET)
+#define LCD_BLK_Set() HAL_GPIO_WritePin(GPIOB, GPIO_PIN_7, GPIO_PIN_SET)
+
+// ================== 核心 SPI 发送函数 ==================
+// 使用 HAL 库的硬件发送，速度极快且稳定
+static void LCD_SPI_Send(uint8_t *data, uint16_t size)
 {
-    for (uint8_t i = 0; i < 8; i++)
-    {
-        LCD_SCL_Clr(); // 拉低时钟
-        LCD_Delay_us(1); 
-
-        // 准备数据
-        if (dat & 0x80) LCD_SDA_Set();
-        else LCD_SDA_Clr();
-        LCD_Delay_us(1);
-
-        LCD_SCL_Set(); // 拉高时钟 (上升沿，屏幕采样)
-        LCD_Delay_us(1);
-
-        dat <<= 1;
-    }
-    LCD_SCL_Clr(); // 恢复低电平
-}
-
-// 写 8位 数据
-void LCD_WR_DATA8(uint8_t dat)
-{
-    LCD_CS_Clr();
-    LCD_DC_Set(); // DC=1 数据
-    LCD_Writ_Bus(dat);
-    LCD_CS_Set();
-}
-
-// 写 16位 数据
-void LCD_WR_DATA(uint16_t dat)
-{
-    LCD_CS_Clr();
-    LCD_DC_Set(); // DC=1 数据
-    LCD_Writ_Bus(dat >> 8);
-    LCD_Writ_Bus(dat & 0xFF);
-    LCD_CS_Set();
+    HAL_SPI_Transmit(&hspi1, data, size, 100);
 }
 
 // 写命令
 void LCD_WR_REG(uint8_t dat)
 {
     LCD_CS_Clr();
-    LCD_DC_Clr(); // DC=0 命令
-    LCD_Writ_Bus(dat);
+    LCD_DC_Clr(); // 命令模式
+    LCD_SPI_Send(&dat, 1);
     LCD_CS_Set();
 }
 
-// 设置显示窗口 (包含 170x320 的偏移处理)
+// 写 8位 数据
+void LCD_WR_DATA8(uint8_t dat)
+{
+    LCD_CS_Clr();
+    LCD_DC_Set(); // 数据模式
+    LCD_SPI_Send(&dat, 1);
+    LCD_CS_Set();
+}
+
+// 写 16位 数据
+void LCD_WR_DATA(uint16_t dat)
+{
+    uint8_t data[2];
+    data[0] = dat >> 8;
+    data[1] = dat & 0xFF;
+    
+    LCD_CS_Clr();
+    LCD_DC_Set(); // 数据模式
+    LCD_SPI_Send(data, 2);
+    LCD_CS_Set();
+}
+
+// ================== 初始化与设置 ==================
+// 设置显示窗口
 void LCD_Address_Set(uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2)
 {
-    LCD_WR_REG(0x2a); // 列地址设置
-    LCD_WR_DATA((x1 + LCD_X_OFFSET) >> 8);
-    LCD_WR_DATA((x1 + LCD_X_OFFSET) & 0xff);
-    LCD_WR_DATA((x2 + LCD_X_OFFSET) >> 8);
-    LCD_WR_DATA((x2 + LCD_X_OFFSET) & 0xff);
+    LCD_WR_REG(0x2a);
+    LCD_WR_DATA(x1 + LCD_X_OFFSET);
+    LCD_WR_DATA(x2 + LCD_X_OFFSET);
 
-    LCD_WR_REG(0x2b); // 行地址设置
-    LCD_WR_DATA((y1 + LCD_Y_OFFSET) >> 8);
-    LCD_WR_DATA((y1 + LCD_Y_OFFSET) & 0xff);
-    LCD_WR_DATA((y2 + LCD_Y_OFFSET) >> 8);
-    LCD_WR_DATA((y2 + LCD_Y_OFFSET) & 0xff);
+    LCD_WR_REG(0x2b);
+    LCD_WR_DATA(y1 + LCD_Y_OFFSET);
+    LCD_WR_DATA(y2 + LCD_Y_OFFSET);
 
-    LCD_WR_REG(0x2c); // 准备写显存
+    LCD_WR_REG(0x2c);
 }
 
-// === 核心初始化函数 ===
 void LCD_Init(void)
 {
-    // 1. 端口状态初始化
+    // 初始化引脚状态
     LCD_CS_Set();
-    LCD_SCL_Clr();
-    LCD_BLK_Clr(); // 先关背光，防闪烁
+    LCD_BLK_Clr(); 
 
-    // 2. 硬件复位 (Reset)
+    // 硬件复位
     LCD_RES_Clr();
-    HAL_Delay(50);  // 保持低电平足够久
+    HAL_Delay(100);
     LCD_RES_Set();
-    HAL_Delay(150);// 复位后等待足够久 [cite: 147]
+    HAL_Delay(100);
 
-    // 3. 退出睡眠 (Sleep Out)
-    LCD_WR_REG(0x11);
-    HAL_Delay(120);// 必须等待 120ms [cite: 43]
+    // 标准初始化命令
+    LCD_WR_REG(0x11); HAL_Delay(120); // Sleep Out
 
-    // 4. 显存方向设置 (Madctl)
-    // 0x00: 正常竖屏 (引脚在下)
-    LCD_WR_REG(0x36);
-    LCD_WR_DATA8(0x00);
+    LCD_WR_REG(0x36); LCD_WR_DATA8(0x00); // Direction
+    LCD_WR_REG(0x3A); LCD_WR_DATA8(0x55); // RGB565
 
-    // 5. 像素格式 (Color Mode)
-    // 0x55 = 16-bit/pixel (RGB565)
-    LCD_WR_REG(0x3A);
-    LCD_WR_DATA8(0x55);
-
-    // 6. 电源与伽马设置 (使用标准参数增强兼容性)
-    LCD_WR_REG(0xB2); LCD_WR_DATA8(0x0C); LCD_WR_DATA8(0x0C); LCD_WR_DATA8(0x00); LCD_WR_DATA8(0x33); LCD_WR_DATA8(0x33);
-    LCD_WR_REG(0xB7); LCD_WR_DATA8(0x35);
-    LCD_WR_REG(0xBB); LCD_WR_DATA8(0x19);
-    LCD_WR_REG(0xC0); LCD_WR_DATA8(0x2C);
-    LCD_WR_REG(0xC2); LCD_WR_DATA8(0x01);
-    LCD_WR_REG(0xC3); LCD_WR_DATA8(0x12);
-    LCD_WR_REG(0xC4); LCD_WR_DATA8(0x20);
-    LCD_WR_REG(0xC6); LCD_WR_DATA8(0x0F);
-    LCD_WR_REG(0xD0); LCD_WR_DATA8(0xA4); LCD_WR_DATA8(0xA1);
-
-    // 7. 开启反色 (若颜色正常可注释掉此行)
-    // ST7789 经常需要开启反色 (0x21) 才能显示正确颜色
-    LCD_WR_REG(0x21); 
-
-    // 8. 开启显示 (Display On)
-    LCD_WR_REG(0x29);
-    HAL_Delay(20);
-
-    // 9. 打开背光
-    LCD_BLK_Set();
+    LCD_WR_REG(0x29); HAL_Delay(50);  // Display On
     
-    // 10. 初始清屏
-    LCD_Fill(0, 0, LCD_W, LCD_H, RED); // 默认刷红
+    LCD_BLK_Set(); // 开背光
+    
+    // 刷红测试
+    LCD_Fill(0, 0, LCD_W, LCD_H, RED);
 }
 
-// === 矩形填充 (优化版：连续传输) ===
+// 优化的全屏填充
 void LCD_Fill(uint16_t xsta, uint16_t ysta, uint16_t xend, uint16_t yend, uint16_t color)
 {
-    uint32_t size = (uint32_t)(xend - xsta) * (yend - ysta);
+    uint32_t size = (xend - xsta) * (yend - ysta);
+    LCD_Address_Set(xsta, ysta, xend-1, yend-1);
     
-    LCD_Address_Set(xsta, ysta, xend-1, yend-1); // 设置窗口
+    LCD_CS_Clr();
+    LCD_DC_Set();
 
-    LCD_CS_Clr(); // 选中片选
-    LCD_DC_Set(); // 数据模式
+    // 小技巧：为了加快速度，这里可以做一个 buffer 或者直接循环发送
+    // 简单起见，循环发送
+    uint8_t data[2] = {color >> 8, color & 0xFF};
     
-    uint8_t dataH = color >> 8;
-    uint8_t dataL = color & 0xFF;
-
     while(size--)
     {
-        // 直接调用底层写字节，不频繁开关 CS
-        LCD_Writ_Bus(dataH);
-        LCD_Writ_Bus(dataL);
+        LCD_SPI_Send(data, 2);
     }
     
-    LCD_CS_Set(); // 传输结束，释放片选
-}
-
-void LCD_DrawPoint(uint16_t x, uint16_t y, uint16_t color)
-{
-    LCD_Address_Set(x, y, x, y);
-    LCD_WR_DATA(color);
+    LCD_CS_Set();
 }
