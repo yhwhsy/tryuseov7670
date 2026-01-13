@@ -89,6 +89,7 @@ int main(void)
   MX_GPIO_Init();
   MX_SPI1_Init();
   /* USER CODE BEGIN 2 */
+  
   LCD_Init();          // 初始化屏幕并打开背光
   /* USER CODE END 2 */
 
@@ -96,14 +97,14 @@ int main(void)
   /* USER CODE BEGIN WHILE */
   while (1)
   {
+    // 只刷红色，不关背光，死等
     LCD_Fill(0, 0, 170, 320, RED);
-    HAL_Delay(1000);
+    HAL_Delay(1000); 
     
-    LCD_Fill(0, 0, 170, 320, GREEN);
-    HAL_Delay(1000);
-    
+    // 如果屏幕能变红，再试着变蓝
     LCD_Fill(0, 0, 170, 320, BLUE);
     HAL_Delay(1000);
+
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
