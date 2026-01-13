@@ -28,7 +28,8 @@ targets:
         - Drivers/CMSIS/Device/ST/STM32F1xx/Include
         - Drivers/CMSIS/Include
       libList: []
-    excludeList: []
+    excludeList:
+      - Core/Src/st7789.c
     toolchain: GCC
     toolchainConfigMap:
       GCC:
