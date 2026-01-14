@@ -138,39 +138,45 @@ int main(void)
     // 6. 停止写入
     FIFO_WR_H(); // 禁止写入
     // ================= 阶段 B: 搬运 (FIFO -> TFT) =================
-    FIFO_RRST_L(); // 读指针复位
-    FIFO_RCK_L();  // 产生时钟让 RRST 生效
-    FIFO_RCK_H();
+    
+    FIFO_RRST_L(); // 复位读指针
+    FIFO_RCK_L(); FIFO_RCK_H(); // 产生时钟生效
     FIFO_RRST_H();
-    FIFO_OE_L();   // 允许 FIFO 输出数据到总线
-    // 设置屏幕窗口 (320x240)
-    LCD_Address_Set(0, 0, 319, 239);
-    // 准备写屏幕
+    FIFO_OE_L();   // 允许输出
+    
+    // 1. 设置屏幕窗口：只写 320 x 170
+    LCD_Address_Set(0, 0, 320-1, 170-1);
+    
     LCD_CS_Clr();
-    LCD_DC_Set(); // 写数据模式
-    // 开始搬运 320*240 = 76800 个像素
-    for(uint32_t i = 0; i < 76800; i++)
+    LCD_DC_Set(); // 写数据
+    
+    // 2. 双重循环搬运数据 (按行处理)
+    // 摄像头输出 QVGA: 320 宽 x 240 高
+    for(int y = 0; y < 240; y++)
     {
-        uint8_t h_data, l_data;
-        uint16_t color;
-        // --- 读高字节 ---
-        FIFO_RCK_L(); 
-        h_data = OV7670_DATA_READ(); // 读取 PB8-PB15
-        FIFO_RCK_H(); // 准备下一个字节
-        // --- 读低字节 ---
-        FIFO_RCK_L();
-        l_data = OV7670_DATA_READ(); 
-        FIFO_RCK_H();
-        // --- 合成颜色 ---
-        color = (h_data << 8) | l_data;
-        // --- 写入屏幕 (这里建议把 LCD_WR_DATA_16 展开以提速) ---
-        // 假设你用的是 SPI 逐字节发送:
-        // 也就是发 h_data 再发 l_data
-        // 这里为了兼容性，调用你的现有函数，以后可以优化
-        LCD_WR_DATA(color); 
+        // 每一行有 320 个像素
+        for(int x = 0; x < 320; x++)
+        {
+            uint8_t h_data, l_data;
+            uint16_t color;
+            
+            // 从 FIFO 读取 1个像素 (2字节)
+            FIFO_RCK_L(); h_data = OV7670_DATA_READ(); FIFO_RCK_H();
+            FIFO_RCK_L(); l_data = OV7670_DATA_READ(); FIFO_RCK_H();
+            
+            // --- 关键剪裁逻辑 ---
+            // 只有当行数 y 小于 170 时，才发给屏幕
+            // 超过 170 行的数据 (y=170~239)，虽然读出来了，但不发给屏幕
+            if(y < 170)
+            {
+                color = (h_data << 8) | l_data;
+                LCD_WR_DATA(color); 
+            }
+        }
     }
-    LCD_CS_Set(); // 释放屏幕
-    FIFO_OE_H();  // 关闭 FIFO 输出
+    
+    LCD_CS_Set();
+    FIFO_OE_H();
     
     // 稍微延时，或者直接进入下一帧
      HAL_Delay(10);
