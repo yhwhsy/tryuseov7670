@@ -24,6 +24,8 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "lcd_st7789.h"
+#include "lcd_st7789.h"
+#include "ov7670.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -38,7 +40,8 @@
 
 /* Private macro -------------------------------------------------------------*/
 /* USER CODE BEGIN PM */
-
+// 用于调试，看初始化是否成功
+uint8_t cam_status = 0; // 0: 未初始化 1: 初始化成功 2: 初始化失败
 /* USER CODE END PM */
 
 /* Private variables ---------------------------------------------------------*/
@@ -91,19 +94,86 @@ int main(void)
   /* USER CODE BEGIN 2 */
   
   LCD_Init();          // 初始化屏幕并打开背光
+  LCD_Fill(0, 0, 320, 240, BLACK); // 清屏黑色
+  cam_status = OV7670_Init();
+  // 检查摄像头是否初始化成功
+  if(cam_status == 0) {
+      // 初始化成功，显示绿色方块提示
+      LCD_Fill(0, 0, 20, 20, GREEN); 
+  } else {
+      // 初始化失败，显示红色方块提示 (检查 SCCB 接线！)
+      LCD_Fill(0, 0, 20, 20, RED); 
+      // 可以在这里死循环卡住，方便查错
+  }
+  
+  HAL_Delay(1000); // 等待摄像头图像稳定
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-    // 只刷红色，不关背光，死等
-    LCD_Fill(0, 0, 170, 320, RED);
-    HAL_Delay(1000); 
+    FIFO_WRST_L(); // 写指针复位
+    FIFO_WRST_H();
     
-    // 如果屏幕能变红，再试着变蓝
-    LCD_Fill(0, 0, 170, 320, BLUE);
-    HAL_Delay(1000);
+    // 等待 VSYNC (帧同步)
+    // VSYNC 为高电平脉冲，表示一帧结束。我们要等待它跳变。
+    // 逻辑：等待低 -> 等待高 -> 等待低 (抓取完整的一帧)
+    
+    // 1. 如果当前已经是高电平，先死等它变低 (防止半路插入)
+    while(HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_SET);
+    
+    // 2. 等待 VSYNC 变高 (帧开始信号)
+    while(HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_RESET);
+    
+    // 3. 开始写入 FIFO
+    FIFO_WR_L(); // 允许写入
+    
+    // 4. 等待 VSYNC 变低 (这一帧数据正在传输中...)
+    while(HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_SET);
+    
+    // 5. 等待 VSYNC 再次变高 (这一帧传输结束)
+    while(HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_RESET);
+    
+    // 6. 停止写入
+    FIFO_WR_H(); // 禁止写入
+    // ================= 阶段 B: 搬运 (FIFO -> TFT) =================
+    FIFO_RRST_L(); // 读指针复位
+    FIFO_RCK_L();  // 产生时钟让 RRST 生效
+    FIFO_RCK_H();
+    FIFO_RRST_H();
+    FIFO_OE_L();   // 允许 FIFO 输出数据到总线
+    // 设置屏幕窗口 (320x240)
+    LCD_Address_Set(0, 0, 319, 239);
+    // 准备写屏幕
+    LCD_CS_Clr();
+    LCD_DC_Set(); // 写数据模式
+    // 开始搬运 320*240 = 76800 个像素
+    for(uint32_t i = 0; i < 76800; i++)
+    {
+        uint8_t h_data, l_data;
+        uint16_t color;
+        // --- 读高字节 ---
+        FIFO_RCK_L(); 
+        h_data = OV7670_DATA_READ(); // 读取 PB8-PB15
+        FIFO_RCK_H(); // 准备下一个字节
+        // --- 读低字节 ---
+        FIFO_RCK_L();
+        l_data = OV7670_DATA_READ(); 
+        FIFO_RCK_H();
+        // --- 合成颜色 ---
+        color = (h_data << 8) | l_data;
+        // --- 写入屏幕 (这里建议把 LCD_WR_DATA_16 展开以提速) ---
+        // 假设你用的是 SPI 逐字节发送:
+        // 也就是发 h_data 再发 l_data
+        // 这里为了兼容性，调用你的现有函数，以后可以优化
+        LCD_WR_DATA(color); 
+    }
+    LCD_CS_Set(); // 释放屏幕
+    FIFO_OE_H();  // 关闭 FIFO 输出
+    
+    // 稍微延时，或者直接进入下一帧
+     HAL_Delay(10);
 
     /* USER CODE END WHILE */
 

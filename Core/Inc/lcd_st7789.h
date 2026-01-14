@@ -5,7 +5,7 @@
 #include "spi.h" // 必须包含，因为要用 hspi1 句柄
 
 // ================== 1. 屏幕参数 ==================
-#define LCD_W 170
+#define LCD_W 170   
 #define LCD_H 320
 
 // 偏移量修正：(240 - 170) / 2 = 35
@@ -34,12 +34,12 @@
 #define LCD_DC_Set()  HAL_GPIO_WritePin(GPIOB, GPIO_PIN_1, GPIO_PIN_SET)
 
 // CS 片选 -> PB6 (注意：已移至 PB6)
-#define LCD_CS_Clr()  HAL_GPIO_WritePin(GPIOB, GPIO_PIN_6, GPIO_PIN_RESET)
-#define LCD_CS_Set()  HAL_GPIO_WritePin(GPIOB, GPIO_PIN_6, GPIO_PIN_SET)
+#define LCD_CS_Clr()  HAL_GPIO_WritePin(GPIOA, GPIO_PIN_11, GPIO_PIN_RESET)
+#define LCD_CS_Set()  HAL_GPIO_WritePin(GPIOA, GPIO_PIN_11, GPIO_PIN_SET)
 
 // BL 背光 -> PB7 (注意：已移至 PB7)
-#define LCD_BLK_Clr() HAL_GPIO_WritePin(GPIOB, GPIO_PIN_7, GPIO_PIN_RESET)
-#define LCD_BLK_Set() HAL_GPIO_WritePin(GPIOB, GPIO_PIN_7, GPIO_PIN_SET)
+#define LCD_BLK_Clr() HAL_GPIO_WritePin(GPIOA, GPIO_PIN_12, GPIO_PIN_RESET)
+#define LCD_BLK_Set() HAL_GPIO_WritePin(GPIOA, GPIO_PIN_12, GPIO_PIN_SET)
 
 // ================== 3. 函数声明 ==================
 void LCD_Init(void);
