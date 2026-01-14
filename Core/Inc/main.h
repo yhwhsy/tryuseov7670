@@ -57,10 +57,6 @@ void Error_Handler(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
-#define SIO_C_Pin GPIO_PIN_13
-#define SIO_C_GPIO_Port GPIOC
-#define SIO_D_Pin GPIO_PIN_14
-#define SIO_D_GPIO_Port GPIOC
 #define FIFO_WR_Pin GPIO_PIN_0
 #define FIFO_WR_GPIO_Port GPIOA
 #define FIFO_RCK_Pin GPIO_PIN_1
@@ -93,6 +89,10 @@ void Error_Handler(void);
 #define CS_GPIO_Port GPIOA
 #define BL_Pin GPIO_PIN_12
 #define BL_GPIO_Port GPIOA
+#define SIO_C_Pin GPIO_PIN_6
+#define SIO_C_GPIO_Port GPIOB
+#define SIO_D_Pin GPIO_PIN_7
+#define SIO_D_GPIO_Port GPIOB
 #define D0_Pin GPIO_PIN_8
 #define D0_GPIO_Port GPIOB
 #define D1_Pin GPIO_PIN_9

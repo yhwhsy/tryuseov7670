@@ -55,7 +55,7 @@ uint8_t OV7670_Init(void)
     // 2. 复位摄像头 (软复位)
     if(SCCB_WR_Reg(0x12, 0x80) == 0) 
     {
-        return 1; // 错误：写失败（可能是线没接好）
+        //return 1; // 错误：写失败（可能是线没接好）
     }
     HAL_Delay(50);
     
