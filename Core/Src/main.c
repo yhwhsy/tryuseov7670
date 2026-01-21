@@ -24,8 +24,9 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "lcd_st7789.h"
-#include "lcd_st7789.h"
 #include "ov7670.h"
+#include "sccb.h"
+#include "delay.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -73,6 +74,7 @@ void OV7670_Force_RGB565(void)
     SCCB_WR_Reg(0x3a, 0x04); // TSLB: UVY format
     SCCB_WR_Reg(0x11, 0x01); // CLKRC: Prescaler /2 (根据需要调整)
 }
+
 /* USER CODE END 0 */
 
 /**
@@ -99,7 +101,7 @@ int main(void)
   SystemClock_Config();
 
   /* USER CODE BEGIN SysInit */
-
+  delay_init(36);
   /* USER CODE END SysInit */
 
   /* Initialize all configured peripherals */
@@ -110,18 +112,14 @@ int main(void)
   LCD_Init(); 
   LCD_Fill(0, 0, 320, 170, BLACK); // 先清屏
   // 1. 初始化摄像头
-  cam_status = OV7670_Init();
-  
-  if(cam_status == 0) {
-      LCD_Fill(0, 0, 20, 20, GREEN); // 确保这里是绿色！
-      
-      // 【新增】强制刷入 RGB565 配置
-      OV7670_Force_RGB565();
-      LCD_Fill(20, 0, 40, 20, BLUE); // 刷个蓝块提示配置完成
+  if(OV7670_Init_Strict() == 0) {
+      LCD_Fill(0,0,50,50, GREEN); // 绿块：I2C 通信成功！
+  } else {
+      LCD_Fill(0,0,50,50, RED);   // 红块：I2C 失败 (检查接线/上拉)
+      while(1);
   }
-  // 确保进入循环前，控制线处于空闲状态
-  FIFO_WR_H();   // 禁止写入
-  FIFO_OE_L();   // 允许输出 
+  // 确保写指针归零
+  FIFO_WR_H();
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -129,75 +127,51 @@ int main(void)
   {
     /* USER CODE BEGIN 3 */
 
-    // ============================================================
-    // 阶段 1: 抓拍 (Capture) 
-    // ============================================================
+    // === 阶段 1: 抓取一帧 (Strict VSYNC) ===
+    FIFO_WR_H();
     
-    // 1. 再次确保禁止写入
-    FIFO_WR_H(); 
-
-    // 2. 等待 VSYNC 信号同步 (这是最关键的一步！)
-    //    VSYNC 也就是 PA6，平时是低电平，一帧开始时会有个高脉冲
-    
-    //    第一步：如果当前是高电平，说明正在脉冲中，要等它变低 (避开半截信号)
+    // 等待 VSYNC 上升沿
     while(HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_SET);
-    
-    //    第二步：等待它变高 (抓取上升沿，这代表新的一帧开始了！)
     while(HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_RESET);
-
-    // 3. 【生死时速】在 VSYNC 变高的短暂瞬间，立刻复位写指针并允许写入
-    FIFO_WRST_L(); // 写指针归零
-    FIFO_WRST_H(); // 归零结束
-    FIFO_WR_L();   // 开始录制！
-
-    // 4. 等待 VSYNC 变回低电平 (脉冲结束，数据开始疯狂传输)
+    
+    FIFO_WRST_L(); // 指针复位
+    FIFO_WRST_H();
+    FIFO_WR_L();   // 开始写入
+    
+    // 等待帧结束
     while(HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_SET);
-
-    // 5. 等待 VSYNC 再次变高 (说明这一帧 320x240 全部传完了)
     while(HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_RESET);
-
-    // 6. 立刻停止写入，锁定图像数据
-    FIFO_WR_H(); 
-
-    // ============================================================
-    // 阶段 2: 显示 (Display) - 把 FIFO 里的数据搬到屏幕
-    // ============================================================
     
-    // 1. 复位读指针 (让 STM32 从头开始读)
+    FIFO_WR_H();   // 停止写入
+
+    // === 阶段 2: 显示 (配合 36MHz 低速) ===
     FIFO_RRST_L();
-    FIFO_RCK_L(); 
-    FIFO_RCK_H(); // 产生一个时钟让复位生效
+    FIFO_RCK_L(); FIFO_RCK_H();
     FIFO_RRST_H();
     
-    // 2. 设置 LCD 显示窗口 (320x170)
-    LCD_Address_Set(0, 0, 320-1, 170-1);
+    LCD_Address_Set(0, 0, 319, 169); // 320x170
     LCD_CS_Clr();
-    LCD_DC_Set(); // 准备写数据
+    LCD_DC_Set();
 
-    // 3. 循环读取数据
-    // 注意：OV7670 输出的是 320x240，但我们只显示前 170 行
     for(int y = 0; y < 170; y++)
     {
         for(int x = 0; x < 320; x++)
         {
-            // --- 读取高字节 ---
+            // 36MHz 下，GPIO翻转速度较慢，不需要加额外的 nop
+            // 但要保证 RCK 的高低电平时间足够
+            
             FIFO_RCK_L(); 
-            // 直接读 GPIOB 输入数据寄存器 (IDR)，右移8位拿到 PB8-PB15 的值
-            uint8_t h_data = (uint8_t)((GPIOB->IDR & 0xFF00) >> 8); 
-            FIFO_RCK_H();
-
-            // --- 读取低字节 ---
-            FIFO_RCK_L(); 
-            uint8_t l_data = (uint8_t)((GPIOB->IDR & 0xFF00) >> 8); 
+            uint8_t h = (uint8_t)((GPIOB->IDR & 0xFF00) >> 8); 
             FIFO_RCK_H();
             
-            // --- 合并并写入屏幕 ---
-            LCD_WR_DATA((h_data << 8) | l_data);
+            FIFO_RCK_L(); 
+            uint8_t l = (uint8_t)((GPIOB->IDR & 0xFF00) >> 8); 
+            FIFO_RCK_H();
+            
+            LCD_WR_DATA((h << 8) | l);
         }
     }
-    
     LCD_CS_Set();
-    HAL_Delay(10);
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */

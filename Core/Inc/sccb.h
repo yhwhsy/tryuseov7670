@@ -2,7 +2,7 @@
 #define __SCCB_H
 
 #include "main.h"
-
+#include    "delay.h"
 // ================================================================
 // 引脚配置区 (PB6 / PB7)
 // ================================================================
@@ -29,5 +29,6 @@ uint8_t SCCB_WR_Byte(uint8_t dat);
 uint8_t SCCB_WR_Reg(uint8_t reg, uint8_t data);
 void SCCB_SDA_IN(void);
 void SCCB_SDA_OUT(void);
-
+void i2c_SW_Init(void);
+uint8_t OV7670_Init_Strict(void);
 #endif
