@@ -18,6 +18,9 @@
 // 读取 SDA (PB7)
 #define SIO_D_READ()  HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_7)
 
+#define I2C_PORT      GPIOB
+#define I2C_SCL_PIN   GPIO_PIN_6
+#define I2C_SDA_PIN   GPIO_PIN_7
 // ================================================================
 // 函数声明
 // ================================================================
