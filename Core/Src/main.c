@@ -75,6 +75,39 @@ void OV7670_Force_RGB565(void)
     SCCB_WR_Reg(0x11, 0x01); // CLKRC: Prescaler /2 (根据需要调整)
 }
 
+void I2C_Fix_Bus(void)
+{
+    GPIO_InitTypeDef GPIO_InitStruct = {0};
+
+    // 1. 临时配置 SCL/SDA 为普通推挽输出 (用来手动打节拍)
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+    GPIO_InitStruct.Pin = GPIO_PIN_6 | GPIO_PIN_7; // SCL=PB6, SDA=PB7
+    GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
+    HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+
+    // 2. 尝试解锁
+    // 保持 SDA 高电平，然后疯狂打 SCL 时钟
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_7, GPIO_PIN_SET); // SDA 拉高 (释放)
+    
+    for(int i=0; i<10; i++)
+    {
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_6, GPIO_PIN_SET); // SCL 高
+        delay_us(10);
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_6, GPIO_PIN_RESET); // SCL 低
+        delay_us(10);
+    }
+    
+    // 3. 发送一个 STOP 信号善后
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_6, GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_7, GPIO_PIN_RESET);
+    delay_us(10);
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_6, GPIO_PIN_SET);
+    delay_us(10);
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_7, GPIO_PIN_SET);
+    
+    // 4. 修复完成，后续 I2C_SW_Init 会重新把引脚配置回开漏模式
+}
 /* USER CODE END 0 */
 
 /**
@@ -109,13 +142,26 @@ int main(void)
   MX_SPI1_Init();
   /* USER CODE BEGIN 2 */
   HAL_Delay(1000); // 等待系统稳定
+  I2C_Fix_Bus();
+  I2C_SW_Init();
   LCD_Init(); 
   LCD_Fill(0, 0, 320, 170, BLACK); // 先清屏
-  // 1. 初始化摄像头
-  if(OV7670_Init_Strict() == 0) {
-      LCD_Fill(0,0,50,50, GREEN); // 绿块：I2C 通信成功！
+  HAL_Delay(100);
+  uint8_t retry = 3;
+  uint8_t status = 1;
+  while(retry > 0)
+  {
+      status = OV7670_Init_Strict();
+      if(status == 0) break;
+      retry--;
+      HAL_Delay(50);
+  }
+
+  if(status == 0) {
+      LCD_Fill(0,0,50,50, GREEN);
+      // 记得在这里写你的降速寄存器: SCCB_WR_Reg(0x11, 0x1F);
   } else {
-      LCD_Fill(0,0,50,50, RED);   // 红块：I2C 失败 (检查接线/上拉)
+      LCD_Fill(0,0,50,50, RED);
       while(1);
   }
   // 确保写指针归零
