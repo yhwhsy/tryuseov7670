@@ -21,7 +21,6 @@
 #define BLUE    0x001F
 #define RED     0xF800
 #define GREEN   0x07E0
-
 // ================== 2. 引脚控制宏 (新接线) ==================
 
 // RES (PB0)

@@ -173,23 +173,42 @@ int main(void)
   {
     /* USER CODE BEGIN 3 */
 
-    // === 阶段 1: 抓取一帧 (Strict VSYNC) ===
-    FIFO_WR_H();
-    
-    // 等待 VSYNC 上升沿
+    // --- 调试点 1: 蓝色 (准备开始) ---
+    LCD_Fill(0, 0, 10, 10, BLUE); 
+
+    // 1. 确保禁止写入
+    FIFO_WR_H(); 
+
+    // --- 调试点 2: 黄色 (正在等 VSYNC 变低) ---
+   
+    // 如果 VSYNC 线断了或者一直是高电平，会卡死在这里
     while(HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_SET);
-    while(HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_RESET);
     
-    FIFO_WRST_L(); // 指针复位
+    // --- 调试点 3: 红色 (正在等 VSYNC 变高/帧开始) ---
+    LCD_Fill(20, 0, 30, 10, RED);
+
+    // 如果摄像头没工作、晶振没起振、或者 VSYNC 线没接好，会死死卡在这里！
+    while(HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_RESET);
+
+    // --- 调试点 4: 绿色 (抓到了！开始录制) ---
+    LCD_Fill(30, 0, 40, 10, GREEN);
+
+    // 3. 产生写复位并开始
+    FIFO_WRST_L();
     FIFO_WRST_H();
     FIFO_WR_L();   // 开始写入
-    
-    // 等待帧结束
-    while(HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_SET);
-    while(HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_RESET);
-    
-    FIFO_WR_H();   // 停止写入
 
+    // 4. 等待 VSYNC 变低 (避开脉冲)
+    while(HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_SET);
+
+    // 5. 等待 VSYNC 再次变高 (说明一帧结束了)
+    while(HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_RESET);
+
+    // 6. 停止写入
+    FIFO_WR_H(); 
+    
+    // --- 调试点 5: 白色 (开始显示) ---
+    LCD_Fill(40, 0, 50, 10, WHITE);
     // === 阶段 2: 显示 (配合 36MHz 低速) ===
     FIFO_RRST_L();
     FIFO_RCK_L(); FIFO_RCK_H();
