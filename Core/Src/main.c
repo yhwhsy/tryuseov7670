@@ -159,90 +159,93 @@ int main(void)
       retry--;
       HAL_Delay(50);
   }
-
-  if(status == 0) {
-      LCD_Fill(0,0,50,50, GREEN);
-      // 记得在这里写你的降速寄存器: SCCB_WR_Reg(0x11, 0x1F);
-  } else {
-      LCD_Fill(0,0,50,50, RED);
-      while(1);
-  }
   // 确保写指针归零
   FIFO_WR_H();
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
+  uint8_t pixel_buf[2];
+  HAL_GPIO_WritePin(FIFO_OE_GPIO_Port, FIFO_OE_Pin, GPIO_PIN_SET);
+  // 2. 确保 LCD 片选默认拉高
+  LCD_CS_Set();
   while (1)
   {
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-
-    // --- 调试点 1: 蓝色 (准备开始) ---
-    LCD_Fill(0, 0, 10, 10, BLUE); 
-
-    // 1. 确保禁止写入
+// ================== 阶段 1: 录制 (OV7670 -> FIFO) ==================
+    // 此时不需要屏幕操作，只看 VSYNC 和 FIFO
+    
+    // 1. 停止写入
     FIFO_WR_H(); 
 
-    // --- 调试点 2: 黄色 (正在等 VSYNC 变低) ---
-   
-    // 如果 VSYNC 线断了或者一直是高电平，会卡死在这里
+    // 2. 等待 VSYNC 信号同步 (寻找帧的开始)
+    // 如果当前是高电平，死等它变低 (避开脉冲中间)
     while(HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_SET);
-    
-    // --- 调试点 3: 红色 (正在等 VSYNC 变高/帧开始) ---
-    LCD_Fill(20, 0, 30, 10, RED);
-
-    // 如果摄像头没工作、晶振没起振、或者 VSYNC 线没接好，会死死卡在这里！
+    // 死等它变高 (捕捉上升沿，表示新的一帧开始了)
     while(HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_RESET);
 
-    // --- 调试点 4: 绿色 (抓到了！开始录制) ---
-    LCD_Fill(30, 0, 40, 10, GREEN);
-
-    // 3. 产生写复位并开始
-    FIFO_WRST_L();
+    // 3. 开始录制
+    FIFO_WRST_L(); // 写指针复位 (必须先复位)
     FIFO_WRST_H();
-    FIFO_WR_L();   // 开始写入
+    FIFO_WR_L();   // 拉低 WR，开始允许 FIFO 写入数据
 
-    // 4. 等待 VSYNC 变低 (避开脉冲)
+    // 4. 等待一帧录完
+    // 等待 VSYNC 脉冲结束 (变低)
     while(HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_SET);
-
-    // 5. 等待 VSYNC 再次变高 (说明一帧结束了)
+    // 等待下一次 VSYNC 到来 (变高，表示这一帧结束了)
     while(HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_RESET);
-
-    // 6. 停止写入
-    FIFO_WR_H(); 
     
-    // --- 调试点 5: 白色 (开始显示) ---
-    LCD_Fill(40, 0, 50, 10, WHITE);
-    // === 阶段 2: 显示 (配合 36MHz 低速) ===
+    FIFO_WR_H(); // 拉高 WR，停止写入 (锁存图像)
+    
+    // ================== 阶段 2: 显示 (FIFO -> STM32 -> LCD) ==================
+    
+    // 【关键修复1】打开 FIFO 输出 (OE = 0)
+    // 只有拉低 PA4，FIFO 才会把数据放到 PB8-PB15 上！
+    HAL_GPIO_WritePin(FIFO_OE_GPIO_Port, FIFO_OE_Pin, GPIO_PIN_RESET);
+
+    // 1. 复位读指针 (RRST)
     FIFO_RRST_L();
-    FIFO_RCK_L(); FIFO_RCK_H();
+    FIFO_RCK_L(); FIFO_RCK_H(); // 打一个时钟脉冲让复位生效
     FIFO_RRST_H();
     
-    LCD_Address_Set(0, 0, 319, 169); // 320x170
-    LCD_CS_Clr();
-    LCD_DC_Set();
+    // 2. 设置 LCD 显示窗口 (全屏)
+    LCD_Address_Set(0, 0, 319, 169); 
+    
+    // 3. 手动接管 CS 控制权 (防止 72MHz 下频繁跳变重启)
+    LCD_CS_Clr(); // 拉低片选，开始传图
+    LCD_DC_Set(); // 设置为数据模式
 
+    // 4. 循环读取并发送像素
     for(int y = 0; y < 170; y++)
     {
         for(int x = 0; x < 320; x++)
         {
-            // 36MHz 下，GPIO翻转速度较慢，不需要加额外的 nop
-            // 但要保证 RCK 的高低电平时间足够
-            
+            // --- 读取高字节 ---
             FIFO_RCK_L(); 
-            uint8_t h = (uint8_t)((GPIOB->IDR & 0xFF00) >> 8); 
+            // 读取 PB8-PB15，移位拿到高 8 位
+            __NOP(); __NOP(); __NOP(); __NOP();
+            pixel_buf[0] = (uint8_t)((GPIOB->IDR & 0xFF00) >> 8); 
             FIFO_RCK_H();
-            
+            __NOP(); __NOP();
+            // --- 读取低字节 ---
             FIFO_RCK_L(); 
-            uint8_t l = (uint8_t)((GPIOB->IDR & 0xFF00) >> 8); 
+            __NOP(); __NOP(); __NOP(); __NOP();
+            pixel_buf[1] = (uint8_t)((GPIOB->IDR & 0xFF00) >> 8); 
             FIFO_RCK_H();
-            
-            LCD_WR_DATA((h << 8) | l);
+            __NOP(); __NOP();
+            // --- 直接 SPI 发送 (绕过 LCD_WR_DATA) ---
+            HAL_SPI_Transmit(&hspi1, pixel_buf, 2, 10);
         }
     }
+    
+    // 5. 传输结束，释放 CS
     LCD_CS_Set();
+
+    // 【关键修复2】关闭 FIFO 输出 (OE = 1)
+    // 读完必须关掉，防止它干扰下一次录制或干扰其他引脚
+    HAL_GPIO_WritePin(FIFO_OE_GPIO_Port, FIFO_OE_Pin, GPIO_PIN_SET);
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
