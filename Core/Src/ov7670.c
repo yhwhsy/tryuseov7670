@@ -84,7 +84,7 @@ uint8_t OV7670_Init(void)
     {
         if(OV7670_Reg[i][0] == 0xff) break; // 写完了
         
-        if(SCCB_WR_Reg(OV7670_Reg[i][0], OV7670_Reg[i][1]) == 0)
+        if(SCCB_WR_Reg(OV7670_Reg[i][0], OV7670_Reg[i][1]) != 0)
         {
              // 写入失败，可以在这里加个断点调试
              return 2; 

@@ -33,6 +33,4 @@ uint8_t SCCB_WR_Byte(uint8_t dat);
 uint8_t SCCB_WR_Reg(uint8_t reg, uint8_t data);
 void SCCB_SDA_IN(void);
 void SCCB_SDA_OUT(void);
-
-uint8_t OV7670_Init_Strict(void);
 #endif

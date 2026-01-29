@@ -154,7 +154,7 @@ int main(void)
   uint8_t status = 1;
   while(retry > 0)
   {
-      status = OV7670_Init_Strict();
+      status = OV7670_Init();
       if(status == 0) break;
       retry--;
       HAL_Delay(50);

@@ -42,46 +42,6 @@ void I2C_SW_Init(void)
     SCL_H();
     SDA_H();
 }
-
-
-uint8_t OV7670_Init_Strict(void)
-{
-    I2C_SW_Init(); // 初始化 GPIO
-    delay_ms(20);  // 上电等待
-    
-    // 1. 软件复位 (Register 0x12, Bit 7 = 1)
-    if(SCCB_WR_Reg(0x12, 0x80) != 0) 
-        return 1; // 复位失败，直接报错
-        
-    delay_ms(50); // 必须等待复位完成
-    
-    // 2. 核心配置 (RGB565, QVGA)
-    // 失败任何一步都可能导致花屏，所以虽然不check每一步，但要有信心
-    
-    // 基础设置
-    SCCB_WR_Reg(0x12, 0x14); // COM7: QVGA + RGB [cite: 445]
-    SCCB_WR_Reg(0x8C, 0x00); // RGB444 disable [cite: 522]
-    SCCB_WR_Reg(0x40, 0xD0); // COM15: RGB565 (Range 00-FF) [cite: 477]
-    SCCB_WR_Reg(0x3A, 0x04); // TSLB: UV输出顺序控制 (配合RGB565) [cite: 471]
-
-    // 3. 解决颜色错误 (紫色/绿色反转) - 色彩矩阵 [cite: 485]
-    // 这一步必须写，否则 YUV 转 RGB 颜色会错乱
-    SCCB_WR_Reg(0x4F, 0x80); // Matrix Coefficients
-    SCCB_WR_Reg(0x50, 0x80);
-    SCCB_WR_Reg(0x51, 0x00);
-    SCCB_WR_Reg(0x52, 0x22);
-    SCCB_WR_Reg(0x53, 0x5E);
-    SCCB_WR_Reg(0x54, 0x80);
-
-    // 4. 解决扫描线 (PCLK/HREF 设置)
-    // 根据你的36MHz主频，可能不需要太激进的分频
-    SCCB_WR_Reg(0x11, 0x01); // CLKRC: 内部时钟分频 (Prescaler) [cite: 445]
-    //SCCB_WR_Reg(0x11, 0x1F);
-    // 5. 解决噪点
-    SCCB_WR_Reg(0x13, 0xE7); // 打开自动增益/白平衡 [cite: 445]
-
-    return 0; // 成功
-}
 // =================================================================
 // 标准 I2C 协议层 (严格遵循 Page 7 图4)
 // =================================================================
