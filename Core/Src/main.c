@@ -218,24 +218,26 @@ int main(void)
     LCD_DC_Set(); // 设置为数据模式
 
     // 4. 循环读取并发送像素
+    // 进一步优化：调整FIFO读取时序，确保在时钟上升沿后读取
     for(int y = 0; y < 170; y++)
     {
         for(int x = 0; x < 320; x++)
         {
             // --- 读取高字节 ---
-            FIFO_RCK_L(); 
-            // 读取 PB8-PB15，移位拿到高 8 位
-            __NOP(); __NOP(); __NOP(); __NOP();
+            FIFO_RCK_L();              // 拉低时钟
+            delay_us(3);              // 等待数据建立
+            FIFO_RCK_H();              // 拉高时钟（上升沿锁存）
+            delay_us(2);              // 等待数据稳定
             pixel_buf[0] = (uint8_t)((GPIOB->IDR & 0xFF00) >> 8); 
-            FIFO_RCK_H();
-            __NOP(); __NOP();
+            
             // --- 读取低字节 ---
             FIFO_RCK_L(); 
-            __NOP(); __NOP(); __NOP(); __NOP();
-            pixel_buf[1] = (uint8_t)((GPIOB->IDR & 0xFF00) >> 8); 
+            delay_us(3);
             FIFO_RCK_H();
-            __NOP(); __NOP();
-            // --- 直接 SPI 发送 (绕过 LCD_WR_DATA) ---
+            delay_us(2);
+            pixel_buf[1] = (uint8_t)((GPIOB->IDR & 0xFF00) >> 8); 
+            
+            // --- SPI 发送 ---
             HAL_SPI_Transmit(&hspi1, pixel_buf, 2, 10);
         }
     }
